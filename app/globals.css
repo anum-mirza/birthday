@@ -30,7 +30,7 @@ button {
 .birthday-opening {
   isolation: isolate;
   position: relative;
-  min-height: 100svh;
+  height: 100svh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -41,6 +41,15 @@ button {
     #f7eee4 54%,
     #ebddd1 100%
   );
+}
+.opening-hero {
+  position: relative;
+  width: 100%;
+  height: 100svh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .paper-grain {
   position: absolute;
@@ -136,8 +145,8 @@ button {
   letter-spacing: 0.025em;
 }
 .music-toggle {
-  position: absolute;
-  z-index: 10;
+  position: fixed;
+  z-index: 30;
   top: 22px;
   right: 24px;
   padding: 10px 15px;
@@ -158,33 +167,13 @@ button {
   transform: translateY(-1px);
 }
 .bouquet-controls {
-  position: absolute;
-  z-index: 10;
+  position: fixed;
+  z-index: 30;
   top: 22px;
   left: 24px;
   display: flex;
   align-items: center;
   gap: 9px;
-}
-.bouquet-version-toggle {
-  position: relative;
-  top: auto;
-  left: auto;
-  padding: 10px 15px;
-  border: 1px solid #8d6e5e3b;
-  border-radius: 999px;
-  color: #755d53;
-  background: #fffaf0a8;
-  backdrop-filter: blur(8px);
-  cursor: pointer;
-  font-size: 12px;
-  transition:
-    background 0.25s,
-    transform 0.25s;
-}
-.bouquet-version-toggle:hover {
-  background: #fffaf0;
-  transform: translateY(-1px);
 }
 .bouquet-picker-label {
   display: flex;
@@ -226,7 +215,7 @@ button {
   background: #baaa9c;
   vertical-align: 1px;
 }
-.music-toggle[aria-pressed="true"] .music-dot {
+.music-toggle[aria-pressed="false"] .music-dot {
   background: #829575;
   box-shadow: 0 0 0 4px #82957529;
 }
@@ -903,6 +892,320 @@ button {
 .opening-footer span {
   color: #bd7678;
 }
+
+/* ==========================================================================
+   Notes & Memories Screen (Centered Single-Viewport Stage)
+   ========================================================================== */
+.memories-screen {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  height: 100svh;
+  padding: clamp(64px, 8vh, 84px) clamp(16px, 4vw, 48px) clamp(18px, 3.5vh, 30px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2.2vh, 22px);
+  animation: copy-arrive 0.65s ease both;
+}
+.back-to-bouquet {
+  position: fixed;
+  z-index: 30;
+  top: 22px;
+  left: 24px;
+  padding: 10px 15px;
+  border: 1px solid #8d6e5e3b;
+  border-radius: 999px;
+  background: #fffaf0a8;
+  color: #755d53;
+  cursor: pointer;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(8px);
+  transition:
+    background 0.25s,
+    transform 0.25s;
+}
+.back-to-bouquet:hover {
+  background: #fffaf0;
+  transform: translateY(-1px);
+}
+.back-to-bouquet:focus-visible,
+.memory-sticky:focus-visible,
+.memories-next-btn:focus-visible,
+.memory-modal-close:focus-visible,
+.memory-nav-btn:focus-visible {
+  outline: 2px solid #9d7169;
+  outline-offset: 4px;
+}
+.memories-header {
+  max-width: 560px;
+  text-align: center;
+}
+.memories-kicker {
+  margin: 0 0 6px;
+  color: #977d71;
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+.memories-header h2 {
+  margin: 0;
+  color: #684d49;
+  font:
+    400 clamp(24px, 3.8vw, 38px)/1.1 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.025em;
+}
+.memories-subtitle {
+  margin: 6px 0 0;
+  color: #8f756a;
+  font:
+    italic 13px/1.4 Georgia,
+    "Times New Roman",
+    serif;
+}
+.memories-board {
+  width: min(720px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(14px, 2.4vh, 24px) clamp(16px, 3vw, 30px);
+  align-items: center;
+}
+.memory-sticky {
+  position: relative;
+  text-align: left;
+  padding: 12px 12px 14px;
+  border: 1px solid #d9c4b296;
+  border-radius: 5px;
+  background: linear-gradient(155deg, #fffdf9 0%, #f9efe3 100%);
+  box-shadow:
+    0 14px 30px #6f524317,
+    0 2px 6px #6f52430f;
+  cursor: pointer;
+  transform: rotate(var(--card-tilt, 0deg));
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.memory-sticky:hover {
+  transform: rotate(0deg) translateY(-4px) scale(1.02);
+  box-shadow:
+    0 20px 40px #6f524324,
+    0 4px 10px #6f524314;
+}
+.memory-tape {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 70px;
+  height: 19px;
+  transform: translateX(-50%) rotate(-2deg);
+  background: linear-gradient(90deg, #ecd3caaa, #f5e2d8cc);
+  border: 1px solid #d5b4a755;
+  box-shadow: 0 2px 5px #76584814;
+  pointer-events: none;
+}
+.memory-sticky--right .memory-tape {
+  transform: translateX(-50%) rotate(2.5deg);
+  background: linear-gradient(90deg, #d7dfd0aa, #e7ede0cc);
+}
+.memory-sticky-frame {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  max-height: 18svh;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #efe2d5;
+  border: 1px solid #dfc9b7;
+}
+.memory-sticky-body {
+  padding: 10px 4px 0;
+}
+.memory-sticky-title {
+  margin: 0;
+  color: #634945;
+  font:
+    400 clamp(14px, 1.7vw, 17px)/1.25 Georgia,
+    "Times New Roman",
+    serif;
+}
+.memory-photo-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  max-height: 38svh;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #efe2d5;
+  border: 1px solid #dfc9b7;
+}
+.memory-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.memory-eyebrow {
+  margin: 0 0 4px;
+  color: #a47675;
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+.memories-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.memories-next-btn {
+  padding: 11px 24px;
+  border: 1px solid #b684826e;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fffaf4, #f7e6dc);
+  color: #684d49;
+  font:
+    italic 15px Georgia,
+    "Times New Roman",
+    serif;
+  cursor: pointer;
+  box-shadow: 0 8px 20px #75574818;
+  transition:
+    transform 0.25s,
+    box-shadow 0.25s,
+    background 0.25s;
+}
+.memories-next-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px #75574824;
+  background: linear-gradient(135deg, #fffdf9, #f9ece4);
+}
+.memories-next-status {
+  margin: 0;
+  color: #8b7065;
+  font:
+    italic 13px Georgia,
+    "Times New Roman",
+    serif;
+}
+.memory-modal-backdrop {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  padding: 20px;
+  display: grid;
+  place-items: center;
+  background: #4e393152;
+  backdrop-filter: blur(12px);
+  animation: modal-fade-in 0.25s ease both;
+}
+.memory-modal-shell {
+  position: relative;
+  width: min(620px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.memory-modal-close {
+  position: absolute;
+  top: -46px;
+  right: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid #fffaf077;
+  background: #fffaf0d9;
+  color: #684d49;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.memory-modal-close:hover {
+  background: #fffaf0;
+  transform: scale(1.05);
+}
+.memory-modal-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2.5vw, 22px);
+}
+.memory-nav-btn {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1px solid #fffaf077;
+  background: #fffaf0d9;
+  color: #6e554c;
+  font-size: 17px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background 0.25s,
+    transform 0.25s;
+}
+.memory-nav-btn:hover {
+  background: #fffaf0;
+  transform: translateY(-1px);
+}
+.memory-card--modal {
+  position: relative;
+  width: min(470px, 100%);
+  padding: 18px 18px 24px;
+  border: 1px solid #d9c4b29c;
+  border-radius: 6px;
+  background: linear-gradient(155deg, #fffdf9 0%, #f9efe3 100%);
+  box-shadow: 0 28px 64px #3c29213d;
+  animation: memory-card-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.memory-body {
+  padding: 16px 6px 2px;
+}
+.memory-title {
+  margin: 0 0 8px;
+  color: #634945;
+  font:
+    400 clamp(20px, 2.4vw, 25px)/1.22 Georgia,
+    "Times New Roman",
+    serif;
+}
+.memory-text {
+  margin: 0;
+  color: #7d645b;
+  font:
+    15px/1.65 Georgia,
+    "Times New Roman",
+    serif;
+}
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes memory-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 .butterfly-splash {
   position: absolute;
   z-index: 8;
@@ -1111,10 +1414,6 @@ button {
     justify-content: flex-start;
     gap: 6px;
   }
-  .bouquet-version-toggle {
-    padding: 8px 10px;
-    font-size: 10px;
-  }
   .bouquet-picker-label {
     gap: 4px;
     padding: 4px 6px 4px 9px;
@@ -1167,6 +1466,43 @@ button {
   .opening-footer {
     bottom: 58px;
     right: 16px;
+  }
+  .back-to-bouquet {
+    top: 22px;
+    left: 14px;
+    padding: 9px 12px;
+    font-size: 11px;
+  }
+  .memories-board {
+    gap: 14px 12px;
+  }
+  .memory-sticky {
+    padding: 8px 8px 10px;
+  }
+  .memory-tape {
+    width: 52px;
+    height: 15px;
+    top: -8px;
+  }
+  .memory-sticky-frame {
+    max-height: 15svh;
+  }
+  .memory-sticky-title {
+    font-size: 12.5px;
+  }
+  .memory-modal-row {
+    gap: 8px;
+  }
+  .memory-nav-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
+  .memory-card--modal {
+    padding: 12px 12px 18px;
+  }
+  .memory-photo-frame {
+    max-height: 30svh;
   }
   .butterfly-splash {
     top: 60%;

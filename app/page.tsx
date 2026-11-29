@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { MEMORIES } from "./memories-data";
 
 const earlierFlowers = [
   ["lily", 182, 20, 174, -7], ["rose", 66, 100, 160, -10], ["rose", 178, 83, 176, 4], ["lotus", 290, 91, 168, 7], ["rose", 360, 134, 153, 11],
@@ -57,6 +58,9 @@ const SPARKLE_GLINTS = [
 
 export default function Home() {
   const [opened, setOpened] = useState(false);
+  const [scene, setScene] = useState<"opening" | "memories">("opening");
+  const [focusedMemoryIndex, setFocusedMemoryIndex] = useState<number | null>(null);
+  const [nextHintVisible, setNextHintVisible] = useState(false);
   const [musicOn, setMusicOn] = useState(false);
   const [musicBlocked, setMusicBlocked] = useState(false);
   const [bouquetChoice, setBouquetChoice] = useState<BouquetChoice>(DEFAULT_BOUQUET);
@@ -64,6 +68,7 @@ export default function Home() {
   const [splashDone, setSplashDone] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const sparkleAudio = useRef<HTMLAudioElement>(null);
+  const userMutedRef = useRef(false);
 
   useEffect(() => {
     const preventZoomKeys = (event: KeyboardEvent) => {
@@ -128,10 +133,43 @@ export default function Home() {
     const player = audio.current;
     if (!player) return;
     player.volume = 0.42;
-    player.play().then(() => {
-      setMusicOn(true);
-      setMusicBlocked(false);
-    }).catch(() => setMusicBlocked(true));
+
+    let disposed = false;
+    const cleanupListeners = () => {
+      window.removeEventListener("pointerdown", startOnInteraction);
+      window.removeEventListener("keydown", startOnInteraction);
+      window.removeEventListener("touchstart", startOnInteraction);
+    };
+
+    const tryPlay = () => {
+      if (disposed || userMutedRef.current) return;
+      player.play().then(() => {
+        if (disposed) return;
+        setMusicOn(true);
+        setMusicBlocked(false);
+        cleanupListeners();
+      }).catch(() => {
+        if (disposed) return;
+        setMusicBlocked(true);
+      });
+    };
+
+    const startOnInteraction = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".music-toggle")) return;
+      tryPlay();
+    };
+
+    window.addEventListener("pointerdown", startOnInteraction, { passive: true });
+    window.addEventListener("keydown", startOnInteraction, { passive: true });
+    window.addEventListener("touchstart", startOnInteraction, { passive: true });
+
+    tryPlay();
+
+    return () => {
+      disposed = true;
+      cleanupListeners();
+    };
   }, []);
 
   useEffect(() => {
@@ -149,21 +187,86 @@ export default function Home() {
   async function toggleMusic() {
     if (!audio.current) return;
     if (musicOn) {
+      userMutedRef.current = true;
       audio.current.pause();
       setMusicOn(false);
       return;
     }
+    userMutedRef.current = false;
     try {
       await audio.current.play();
       setMusicOn(true);
+      setMusicBlocked(false);
     } catch {
       setMusicOn(false);
     }
   }
 
+  function goToMemories() {
+    setOpened(false);
+    setFocusedMemoryIndex(null);
+    setNextHintVisible(false);
+    setScene("memories");
+  }
+
+  function prevFocusedMemory() {
+    setFocusedMemoryIndex((index) =>
+      index === null ? 0 : (index - 1 + MEMORIES.length) % MEMORIES.length,
+    );
+  }
+
+  function nextFocusedMemory() {
+    setFocusedMemoryIndex((index) =>
+      index === null ? 0 : (index + 1) % MEMORIES.length,
+    );
+  }
+
+  useEffect(() => {
+    if (scene !== "memories" || focusedMemoryIndex === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFocusedMemoryIndex(null);
+      if (event.key === "ArrowLeft") prevFocusedMemory();
+      if (event.key === "ArrowRight") nextFocusedMemory();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [scene, focusedMemoryIndex]);
+
+  const focusedMemory =
+    focusedMemoryIndex !== null ? MEMORIES[focusedMemoryIndex] : null;
+
   return (
     <main className={`birthday-opening${opened ? " note-open" : ""}`}>
       <div className="paper-grain" aria-hidden="true" />
+      <audio
+        ref={audio}
+        src="/music/soft-song.mp3"
+        autoPlay
+        loop
+        preload="auto"
+        onPlay={() => {
+          setMusicOn(true);
+          setMusicBlocked(false);
+        }}
+        onPause={() => setMusicOn(false)}
+      />
+      <audio ref={sparkleAudio} src={SPARKLE_SOUND_SRC} preload="auto" />
+
+      <button className="music-toggle" onClick={toggleMusic} aria-pressed={!musicOn} aria-label={musicOn ? "Mute background song" : "Play background song"}>
+        <span className="music-dot" />{musicOn ? "Mute song" : musicBlocked ? "Tap for the song" : "Unmute song"}
+      </button>
+      {scene === "opening" && process.env.NODE_ENV !== "production" && <div className="bouquet-controls">
+        <label className="bouquet-picker-label">
+          <span>Bouquet</span>
+          <select className="bouquet-picker" value={bouquetChoice} onChange={(event) => setBouquetChoice(event.target.value as BouquetChoice)}>
+            <option value="layered">Layered watercolor flowers</option>
+            <option value="illustrated">Illustrator bouquet</option>
+          </select>
+        </label>
+      </div>}
+
+      {scene === "opening" ? (
+      <section className="opening-hero" aria-label="Birthday bouquet opening">
       <svg className="bead-garland" viewBox="0 0 1000 800" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <path id="garland-route" d="M -30,-60 C 45,5 145,10 220,0 C 300,-12 370,40 300,88 C 220,140 70,115 40,180 C 5,255 135,285 65,350 C -5,420 100,475 52,535 C 5,600 120,630 65,700 C 30,748 10,810 -25,850 C 180,745 360,790 500,810 C 680,835 835,780 1025,850 C 950,760 875,735 925,680 C 985,615 865,575 930,515 C 1000,445 870,400 940,335 C 1010,270 875,225 950,165 C 1015,110 940,45 1030,-35" />
@@ -186,25 +289,6 @@ export default function Home() {
           <animateMotion begin={`${1.45 + i * 0.27}s`} dur="10.5s" repeatCount="indefinite" rotate="auto"><mpath href="#garland-route" /></animateMotion>
         </g>)}
       </svg>
-      <audio ref={audio} src="/music/soft-song.mp3" loop preload="none" />
-      <audio ref={sparkleAudio} src={SPARKLE_SOUND_SRC} preload="auto" />
-
-      <button className="music-toggle" onClick={toggleMusic} aria-pressed={!musicOn} aria-label={musicOn ? "Mute background song" : "Play background song"}>
-        <span className="music-dot" />{musicOn ? "Mute song" : musicBlocked ? "Tap for the song" : "Unmute song"}
-      </button>
-      {process.env.NODE_ENV !== "production" && <div className="bouquet-controls">
-        <button className="bouquet-version-toggle" type="button" onClick={() => setBouquetChoice((value) => value === "layered" ? "illustrated" : "layered")}>
-          {bouquetChoice === "layered" ? "Preview Illustrator bouquet" : "Show earlier bouquet"}
-        </button>
-        <label className="bouquet-picker-label">
-          <span>Bouquet</span>
-          <select className="bouquet-picker" value={bouquetChoice} onChange={(event) => setBouquetChoice(event.target.value as BouquetChoice)}>
-            <option value="layered">Layered watercolor flowers</option>
-            <option value="illustrated">Illustrator bouquet</option>
-          </select>
-        </label>
-      </div>}
-
       <header className="opening-copy">
         <p className="opening-kicker">a little world made just for you</p>
         <h1>For my favorite person</h1>
@@ -387,7 +471,7 @@ export default function Home() {
             <h2>My favorite person,</h2>
             <p>Today is all about celebrating you. I made a few little surprises to remind you how loved you are.</p>
             <p className="full-letter-signoff">With all my love <span>♥</span></p>
-            <button type="button" className="continue-note" onClick={() => setOpened(false)}>keep going <span>→</span></button>
+            <button type="button" className="continue-note" onClick={goToMemories}>keep going <span>→</span></button>
           </div>
           <div className="envelope-flap" />
         </div>
@@ -397,6 +481,131 @@ export default function Home() {
         <i className="petal-large">✿</i><i className="petal-small">❀</i><i className="petal-medium">✧</i><i className="petal-medium">✿</i><i className="petal-large">❀</i><i className="petal-small">✧</i><i className="petal-medium">✿</i><i className="petal-small">♡</i><i className="petal-large">✧</i><i className="petal-medium">❀</i><i className="petal-small">✿</i><i className="petal-large">♡</i>
       </div>
       <p className="opening-footer">made with all my love <span>♡</span> for My lil Bachuu</p>
+      </section>
+      ) : (
+      <section id="memories" className="memories-screen" aria-labelledby="memories-heading">
+        <button
+          type="button"
+          className="back-to-bouquet"
+          onClick={() => {
+            setFocusedMemoryIndex(null);
+            setScene("opening");
+          }}
+          aria-label="Back to bouquet"
+        >
+          ← Bouquet
+        </button>
+
+        <header className="memories-header">
+          <p className="memories-kicker">little notes &amp; keepsakes</p>
+          <h2 id="memories-heading">Moments I keep close</h2>
+          <p className="memories-subtitle">Tap any note to read it up close</p>
+        </header>
+
+        <div className="memories-board">
+          {MEMORIES.map((memory, index) => (
+            <button
+              key={memory.id}
+              type="button"
+              className={`memory-sticky memory-sticky--${index % 2 === 0 ? "left" : "right"}`}
+              style={{ "--card-tilt": `${memory.tilt ?? 0}deg` } as React.CSSProperties}
+              onClick={() => setFocusedMemoryIndex(index)}
+              aria-label={`Open memory: ${memory.title}`}
+            >
+              <span className="memory-tape" aria-hidden="true" />
+              <div className="memory-sticky-frame">
+                <Image
+                  src={memory.image}
+                  alt={memory.alt}
+                  width={600}
+                  height={450}
+                  className="memory-photo"
+                />
+              </div>
+              <div className="memory-sticky-body">
+                <p className="memory-eyebrow">{memory.eyebrow}</p>
+                <h3 className="memory-sticky-title">{memory.title}</h3>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <div className="memories-actions">
+          <button
+            type="button"
+            className="memories-next-btn"
+            onClick={() => setNextHintVisible((visible) => !visible)}
+          >
+            Next surprise <span aria-hidden="true">→</span>
+          </button>
+          {nextHintVisible && (
+            <p className="memories-next-status" role="status">
+              ✦ The next birthday surprise is coming right up in the next step.
+            </p>
+          )}
+        </div>
+
+        {focusedMemory && (
+          <div
+            className="memory-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="focused-memory-title"
+            onClick={() => setFocusedMemoryIndex(null)}
+          >
+            <div className="memory-modal-shell" onClick={(event) => event.stopPropagation()}>
+              <button
+                type="button"
+                className="memory-modal-close"
+                onClick={() => setFocusedMemoryIndex(null)}
+                aria-label="Close memory note"
+              >
+                ×
+              </button>
+
+              <div className="memory-modal-row">
+                <button
+                  type="button"
+                  className="memory-nav-btn"
+                  onClick={prevFocusedMemory}
+                  aria-label="Previous memory"
+                >
+                  ←
+                </button>
+
+                <article key={focusedMemory.id} className="memory-card memory-card--modal">
+                  <span className="memory-tape" aria-hidden="true" />
+                  <div className="memory-photo-frame">
+                    <Image
+                      src={focusedMemory.image}
+                      alt={focusedMemory.alt}
+                      width={900}
+                      height={720}
+                      className="memory-photo"
+                      priority
+                    />
+                  </div>
+                  <div className="memory-body">
+                    <p className="memory-eyebrow">{focusedMemory.eyebrow}</p>
+                    <h3 id="focused-memory-title" className="memory-title">{focusedMemory.title}</h3>
+                    <p className="memory-text">{focusedMemory.text}</p>
+                  </div>
+                </article>
+
+                <button
+                  type="button"
+                  className="memory-nav-btn"
+                  onClick={nextFocusedMemory}
+                  aria-label="Next memory"
+                >
+                  →
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+      )}
     </main>
   );
 }
