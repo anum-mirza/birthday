@@ -18,14 +18,14 @@ export const BIRTHDAY_CONFIG = {
 
   // Paths to your 3D models inside public/models/
   models: {
-    cat: "/models/famous_standing_cat_xd.glb",
+    cat: "/models/famous_standing_cat_xd.obj",
     cake: "/models/Cake.obj",
   },
 
-  // Fine-tune where the cake sits relative to the midpoint between the cat's paws
+  // Fine-tune where the cake sits relative to the cat
   cakeAttachment: {
-    scale: 0.24,
-    offset: { x: 0, y: -0.35, z: 0.35 },
+    scale: 0.36,
+    offset: { x: 0.06, y: 0.6, z: 1.02 },
   },
 
   // Animation & interaction timing (seconds)

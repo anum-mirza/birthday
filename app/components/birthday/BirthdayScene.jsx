@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Leva, useControls } from "leva";
 import { BIRTHDAY_CONFIG } from "./birthdayConfig";
 import "./BirthdayScene.css";
 
@@ -80,39 +82,34 @@ function decorateUploadedCake(objRoot, config) {
   plate.position.y = -0.02;
   cakeWrapper.add(plate);
 
-  const plaque = new THREE.Mesh(
-    new THREE.CircleGeometry(radius * 0.76, 32),
-    new THREE.MeshBasicMaterial({
-      map: createNamePlaqueTexture(config.name, config.colors),
-    })
-  );
-  plaque.rotation.x = -Math.PI / 2;
-  plaque.position.set(0, topY + 0.006, 0.04);
-  cakeWrapper.add(plaque);
-
   const flames = [];
-  const candleGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.28, 12);
-  const flameGeo = new THREE.SphereGeometry(0.042, 10, 8);
+  const candleRadius = Math.max(0.022, radius * 0.045);
+  const candleHeight = Math.max(0.18, radius * 0.34);
+  const candleGeo = new THREE.CylinderGeometry(candleRadius, candleRadius, candleHeight, 12);
+  const flameGeo = new THREE.SphereGeometry(candleRadius * 1.25, 10, 8);
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc845 });
 
-  [
-    [-0.25, -0.32],
-    [0, -0.38],
-    [0.25, -0.32],
-  ].forEach(([cx, cz], idx) => {
+  const candleRingRadius = radius * 0.48;
+  const candleBaseY = topY - radius * 0.34;
+  const candleCount = 5;
+  for (let i = 0; i < candleCount; i++) {
+    const angle = (i / candleCount) * Math.PI * 2 - Math.PI / 2;
+    const cx = Math.cos(angle) * candleRingRadius;
+    const cz = Math.sin(angle) * candleRingRadius;
+
     const candle = new THREE.Mesh(
       candleGeo,
-      idx % 2 === 0 ? pinkFrostingMat : goldMat
+      i % 2 === 0 ? pinkFrostingMat : goldMat
     );
-    candle.position.set(cx, topY + 0.14, cz);
+    candle.position.set(cx, candleBaseY + candleHeight * 0.5, cz);
     cakeWrapper.add(candle);
 
     const flame = new THREE.Mesh(flameGeo, flameMat);
     flame.scale.set(0.75, 1.65, 0.75);
-    flame.position.set(cx, topY + 0.32, cz);
+    flame.position.set(cx, candleBaseY + candleHeight + candleRadius * 1.4, cz);
     cakeWrapper.add(flame);
     flames.push(flame);
-  });
+  }
 
   return { cakeWrapper, flames };
 }
@@ -131,6 +128,21 @@ export default function BirthdayScene() {
   const [uiPhase, setUiPhase] = useState("entering");
   const [hasCelebrated, setHasCelebrated] = useState(false);
 
+  const tuning = useControls("3D Positioning", {
+    cakeX: { value: BIRTHDAY_CONFIG.cakeAttachment.offset.x, min: -1, max: 1, step: 0.01 },
+    cakeY: { value: BIRTHDAY_CONFIG.cakeAttachment.offset.y, min: -0.5, max: 2.0, step: 0.01 },
+    cakeZ: { value: BIRTHDAY_CONFIG.cakeAttachment.offset.z, min: -1, max: 1.5, step: 0.01 },
+    cakeScale: { value: BIRTHDAY_CONFIG.cakeAttachment.scale, min: 0.05, max: 0.8, step: 0.01 },
+    catY: { value: 0, min: -0.5, max: 0.5, step: 0.01 },
+    catRotY: { value: 0, min: -Math.PI, max: Math.PI, step: 0.05 },
+    enableOrbit: true,
+  });
+
+  const tuningRef = useRef(tuning);
+  useEffect(() => {
+    tuningRef.current = tuning;
+  }, [tuning]);
+
   const playSound = useCallback((url) => {
     if (!url) return;
     const audio = new Audio(url);
@@ -146,12 +158,6 @@ export default function BirthdayScene() {
     setUiPhase(stateRef.current.phase);
     setHasCelebrated(false);
   }, []);
-
-  const triggerWish = useCallback(() => {
-    stateRef.current.phase = "wish";
-    setUiPhase("wish");
-    playSound(BIRTHDAY_CONFIG.audio.wish);
-  }, [playSound]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -188,6 +194,14 @@ export default function BirthdayScene() {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.target.set(0, 0.85, 0);
+    controls.minDistance = 1.4;
+    controls.maxDistance = 8;
+    controls.update();
 
     // 2. Lighting
     const ambientLight = new THREE.AmbientLight(0xfff5f0, 0.9);
@@ -228,13 +242,13 @@ export default function BirthdayScene() {
 
     const bones = {};
     const restPose = {};
+    let mixer = null;
+    let clipDuration = 0;
     let cakeAssembly = null;
     let candleFlames = [];
 
-    const gltfLoader = new GLTFLoader();
-    gltfLoader.load(BIRTHDAY_CONFIG.models.cat, (gltf) => {
-      const catModel = gltf.scene;
-
+    const objLoader = new OBJLoader();
+    const setupCatModel = (catModel) => {
       const box = new THREE.Box3().setFromObject(catModel);
       const size = box.getSize(new THREE.Vector3());
       const scaleFactor = 1.55 / (size.y || 1);
@@ -245,17 +259,56 @@ export default function BirthdayScene() {
       catModel.position.set(-scaledCenter.x, -scaledBox.min.y, -scaledCenter.z);
 
       catContainer.add(catModel);
+    };
 
-      // Capture all bones and save their rest rotations so we can animate them freely
-      catModel.traverse((obj) => {
-        if (obj.isBone) {
-          bones[obj.name] = obj;
-          restPose[obj.name] = obj.rotation.clone();
+    if (BIRTHDAY_CONFIG.models.cat.toLowerCase().endsWith(".obj")) {
+      const textureLoader = new THREE.TextureLoader();
+      const catTexture = textureLoader.load("/models/cat-basecolor.png");
+      catTexture.colorSpace = THREE.SRGBColorSpace;
+      catTexture.flipY = false;
+
+      const catMat = new THREE.MeshStandardMaterial({
+        map: catTexture,
+        roughness: 0.72,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      });
+      objLoader.load(BIRTHDAY_CONFIG.models.cat, (catModel) => {
+        catModel.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            obj.material = catMat;
+          }
+        });
+        setupCatModel(catModel);
+      });
+    } else {
+      const gltfLoader = new GLTFLoader();
+      gltfLoader.load(BIRTHDAY_CONFIG.models.cat, (gltf) => {
+        const catModel = gltf.scene;
+        setupCatModel(catModel);
+
+        // Capture all bones and save their rest rotations so we can animate them freely
+        catModel.traverse((obj) => {
+          if (obj.isBone) {
+            bones[obj.name] = obj;
+            restPose[obj.name] = obj.rotation.clone();
+          }
+        });
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(catModel);
+          const clip = gltf.animations[0];
+          clipDuration = clip.duration;
+          const action = mixer.clipAction(clip);
+          action.play();
+          action.paused = true;
+          mixer.setTime(clipDuration * 0.5);
         }
       });
-    });
+    }
 
-    const objLoader = new OBJLoader();
     objLoader.load(BIRTHDAY_CONFIG.models.cake, (obj) => {
       const decorated = decorateUploadedCake(obj, BIRTHDAY_CONFIG);
       cakeAssembly = decorated.cakeWrapper;
@@ -312,7 +365,7 @@ export default function BirthdayScene() {
 
     const onPointerDown = (e) => {
       updatePointer(e.clientX, e.clientY);
-      if (stateRef.current.phase === "wish") return;
+      if (stateRef.current.phase === "wish" || stateRef.current.phase === "celebrating") return;
 
       ndc.set(stateRef.current.pointer.x, stateRef.current.pointer.y);
       raycaster.setFromCamera(ndc, camera);
@@ -369,10 +422,13 @@ export default function BirthdayScene() {
       let catRotZ = 0;
 
       // Target bone offsets (in radians)
-      let torsoPitch = 0.08;
+      const tVals = tuningRef.current;
+      let torsoPitch = 0;
       let torsoRoll = 0;
-      let leftArmPitch = -0.55;
-      let rightArmPitch = -0.55;
+      let leftArmPitch = 0.55;
+      let rightArmPitch = 0.55;
+      let leftArmYaw = 0;
+      let rightArmYaw = 0;
       let leftArmRoll = 0.18;
       let rightArmRoll = -0.18;
       let headPitch = 0;
@@ -384,30 +440,16 @@ export default function BirthdayScene() {
       let cakeSwayZ = 0;
 
       if (s.phase === "entering" && !s.reducedMotion) {
-        const { entranceDuration, stumbleStart, stumbleDuration } = BIRTHDAY_CONFIG.timing;
+        const { entranceDuration } = BIRTHDAY_CONFIG.timing;
         const t = Math.min(s.elapsed / entranceDuration, 1);
         const easeOut = 1 - Math.pow(1 - t, 3);
 
-        // Waddle in from the left
-        catX = THREE.MathUtils.lerp(-2.7, 0, easeOut);
-        catY = Math.abs(Math.sin(s.elapsed * 12)) * 0.08 * (1 - t);
-        catRotY = THREE.MathUtils.lerp(0.55, 0, easeOut);
-        torsoRoll = Math.sin(s.elapsed * 12) * 0.14 * (1 - t);
-        leftLegStride = Math.sin(s.elapsed * 12) * 0.45 * (1 - t);
-        rightLegStride = -leftLegStride;
-
-        // Comedy stumble & cake save!
-        if (s.elapsed >= stumbleStart && s.elapsed <= stumbleStart + stumbleDuration) {
-          const st = (s.elapsed - stumbleStart) / stumbleDuration;
-          const panic = Math.sin(st * Math.PI);
-          const wobble = Math.sin(st * Math.PI * 3);
-          catRotZ = wobble * 0.24;
-          torsoPitch = 0.35 * panic;
-          headPitch = -0.35 * panic;
-          leftArmPitch = -0.55 - 0.35 * panic;
-          rightArmPitch = -0.55 + 0.25 * panic;
-          cakeSwayZ = -wobble * 0.35;
-        }
+        // Excited little hops from the left side of the platform to the center
+        catX = THREE.MathUtils.lerp(-0.9, 0, easeOut);
+        catY = Math.abs(Math.sin(t * Math.PI * 5)) * 0.11 * (1 - t * 0.35);
+        catRotY = THREE.MathUtils.lerp(0.32, 0, easeOut);
+        catRotZ = Math.sin(t * Math.PI * 5) * 0.045 * (1 - t);
+        torsoRoll = Math.sin(t * Math.PI * 5) * 0.06 * (1 - t);
 
         if (t >= 1) {
           s.phase = "idle";
@@ -416,17 +458,20 @@ export default function BirthdayScene() {
       } else if (s.phase === "celebrating" && !s.reducedMotion) {
         s.celebrateTimer += dt;
         const bounce = Math.abs(Math.sin(s.celebrateTimer * 10));
-        catY = bounce * 0.18;
-        torsoRoll = Math.sin(s.celebrateTimer * 10) * 0.14;
-        headRoll = Math.sin(s.celebrateTimer * 10) * 0.18;
-        headPitch = -0.15;
+        catY = bounce * 0.16;
+        catRotY = Math.sin(s.celebrateTimer * 5) * 0.14;
+        catRotZ = Math.sin(s.celebrateTimer * 10) * 0.05;
+        torsoRoll = Math.sin(s.celebrateTimer * 10) * 0.08;
+        headRoll = Math.sin(s.celebrateTimer * 10) * 0.12;
+        headPitch = -0.12;
         tailWag = Math.sin(s.celebrateTimer * 18) * 0.55;
         leftArmPitch = -0.68 + Math.sin(s.celebrateTimer * 10) * 0.12;
         rightArmPitch = -0.68 - Math.sin(s.celebrateTimer * 10) * 0.12;
 
         if (s.celebrateTimer >= BIRTHDAY_CONFIG.timing.celebrateDuration) {
-          s.phase = "idle";
-          setUiPhase("idle");
+          s.phase = "wish";
+          setUiPhase("wish");
+          playSound(BIRTHDAY_CONFIG.audio.wish);
         }
       } else if (s.phase === "wish") {
         s.wishProgress = Math.min(s.wishProgress + dt * 0.65, 1);
@@ -438,8 +483,8 @@ export default function BirthdayScene() {
         torsoPitch = 0.12;
         headRoll = 0.22;
         headPitch = 0.08;
-        leftArmPitch = -0.42;
-        rightArmPitch = -0.42;
+        leftArmPitch = 0.42;
+        rightArmPitch = 0.42;
         tailWag = Math.sin(s.elapsed * 2.2) * 0.15;
       } else {
         scene.background.lerp(playfulBg, 0.08);
@@ -447,50 +492,81 @@ export default function BirthdayScene() {
         keyLight.intensity = THREE.MathUtils.lerp(keyLight.intensity, 1.15, 0.08);
         warmCandleLight.intensity = THREE.MathUtils.lerp(warmCandleLight.intensity, 0.6, 0.08);
 
+        if (!s.reducedMotion) {
+          // Subtle, excited happy bounce while holding the cake
+          catY = Math.abs(Math.sin(s.elapsed * 3.6)) * 0.025;
+          catRotZ = Math.sin(s.elapsed * 3.6) * 0.015;
+        }
         torsoPitch = 0.08 + Math.sin(s.elapsed * 2.5) * 0.03;
       }
 
-      // Subtle cursor tracking
-      if (!s.reducedMotion) {
-        const targetCamX = s.pointer.x * 0.32;
-        const targetCamY = 1.45 + s.pointer.y * 0.16;
-        camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.05);
-        camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, 0.05);
-        camera.lookAt(0, 0.85, 0);
-
-        if (s.phase !== "wish") {
-          headYaw = s.pointer.x * 0.42;
-          headPitch += -s.pointer.y * 0.22;
+      // Smooth zoom-in during "wish" phase to frame the cat's upper body, face, and cake
+      if (s.phase === "wish") {
+        const wishCamPos = new THREE.Vector3(0.05, 1.08, 2.25);
+        const wishTarget = new THREE.Vector3(0.03, 0.88, 0.45);
+        camera.position.lerp(wishCamPos, 0.045);
+        controls.target.lerp(wishTarget, 0.045);
+        controls.update();
+      } else {
+        if (s.phase === "entering") {
+          camera.position.lerp(new THREE.Vector3(0, 1.45, 3.8), 0.08);
+          controls.target.lerp(new THREE.Vector3(0, 0.85, 0), 0.08);
+        }
+        if (tVals.enableOrbit) {
+          controls.enabled = true;
+          controls.update();
+        } else if (!s.reducedMotion) {
+          controls.enabled = false;
+          const targetCamX = s.pointer.x * 0.32;
+          const targetCamY = 1.45 + s.pointer.y * 0.16;
+          camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.05);
+          camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, 0.05);
+          camera.lookAt(0, 0.85, 0);
         }
       }
+      if (!s.reducedMotion && s.phase !== "wish") {
+        headYaw = s.pointer.x * 0.25;
+        headPitch += -s.pointer.y * 0.15;
+      }
 
-      catContainer.position.set(catX, catY, 0);
-      catContainer.rotation.set(0, catRotY, catRotZ);
+      const boneLerp = s.elapsed < 0.12 ? 1.0 : 0.16;
 
-      // Apply rotations to the bones inside famous_standing_cat_xd.glb
-      applyBoneOffset("Kemik1_01", torsoPitch * 0.5, 0, torsoRoll);
-      applyBoneOffset("Kemik2_02", torsoPitch * 0.5, 0, torsoRoll * 0.5);
-      applyBoneOffset("Kemik3_03", leftArmPitch, 0, leftArmRoll);
-      applyBoneOffset("Kemik4_04", rightArmPitch, 0, rightArmRoll);
-      applyBoneOffset("Kemik6_06", headPitch * 0.4, headYaw * 0.4, headRoll * 0.4);
-      applyBoneOffset("Kemik7_07", headPitch * 0.6, headYaw * 0.6, headRoll * 0.6);
-      applyBoneOffset("Kemik5_05", 0, tailWag, 0);
-      applyBoneOffset("Kemik8_08", leftLegStride, 0, 0);
-      applyBoneOffset("Kemik9_09", rightLegStride, 0, 0);
+      catContainer.position.set(catX, catY + tVals.catY, 0);
+      catContainer.rotation.set(0, catRotY + tVals.catRotY, catRotZ);
 
-      // Lock Cake.obj between the cat's two hands (Kemik3_03 & Kemik4_04)
-      if (cakeAssembly && bones["Kemik3_03"] && bones["Kemik4_04"]) {
-        catContainer.updateMatrixWorld(true);
-        bones["Kemik3_03"].getWorldPosition(leftPos);
-        bones["Kemik4_04"].getWorldPosition(rightPos);
-        handMidpoint.addVectors(leftPos, rightPos).multiplyScalar(0.5);
+      // Apply bone offsets when using a rigged GLB model
+      if (Object.keys(bones).length > 0) {
+        applyBoneOffset("Kemik1_01", torsoPitch * 0.5, 0, torsoRoll, boneLerp);
+        applyBoneOffset("Kemik2_02", torsoPitch * 0.5, 0, torsoRoll * 0.5, boneLerp);
+        applyBoneOffset("Kemik3_03", leftArmPitch, leftArmYaw, leftArmRoll, boneLerp);
+        applyBoneOffset("Kemik4_04", rightArmPitch, rightArmYaw, rightArmRoll, boneLerp);
+        applyBoneOffset("Kemik6_06", headPitch * 0.4, headYaw * 0.4, headRoll * 0.4, boneLerp);
+        applyBoneOffset("Kemik7_07", headPitch * 0.6, headYaw * 0.6, headRoll * 0.6, boneLerp);
+        applyBoneOffset("Kemik5_05", 0, tailWag, 0, boneLerp);
+        applyBoneOffset("Kemik8_08", leftLegStride, 0, 0, boneLerp);
+        applyBoneOffset("Kemik9_09", rightLegStride, 0, 0, boneLerp);
+      }
 
-        const { offset } = BIRTHDAY_CONFIG.cakeAttachment;
-        cakeAssembly.position.set(
-          handMidpoint.x + offset.x,
-          handMidpoint.y + offset.y,
-          handMidpoint.z + offset.z
-        );
+      // Position Cake.obj in front of the cat (or between bones if rigged)
+      if (cakeAssembly) {
+        cakeAssembly.scale.setScalar(tVals.cakeScale);
+        if (bones["Kemik3_03"] && bones["Kemik4_04"]) {
+          catContainer.updateMatrixWorld(true);
+          bones["Kemik3_03"].getWorldPosition(leftPos);
+          bones["Kemik4_04"].getWorldPosition(rightPos);
+          handMidpoint.addVectors(leftPos, rightPos).multiplyScalar(0.5);
+          cakeAssembly.position.set(
+            handMidpoint.x + tVals.cakeX,
+            handMidpoint.y + tVals.cakeY,
+            handMidpoint.z + tVals.cakeZ
+          );
+        } else {
+          cakeAssembly.position.set(
+            catContainer.position.x + tVals.cakeX,
+            catContainer.position.y + tVals.cakeY,
+            catContainer.position.z + tVals.cakeZ
+          );
+        }
         cakeAssembly.rotation.z = torsoRoll * 0.6 + cakeSwayZ;
       }
 
@@ -527,6 +603,7 @@ export default function BirthdayScene() {
 
     return () => {
       cancelAnimationFrame(frameId);
+      controls.dispose();
       window.removeEventListener("resize", onResize);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
@@ -539,6 +616,7 @@ export default function BirthdayScene() {
 
   return (
     <div className={`birthday-wrapper ${uiPhase === "wish" ? "is-romantic" : ""}`}>
+      <Leva hidden={process.env.NODE_ENV === "production"} />
       <div className="canvas-container" ref={mountRef} />
 
       <header className="top-bar">
@@ -553,11 +631,8 @@ export default function BirthdayScene() {
       {uiPhase !== "wish" && (
         <div className="bottom-controls">
           <p className="hint-text">
-            {hasCelebrated ? "Ready for the best part?" : "Tap the cake to celebrate!"}
+            {hasCelebrated ? "Make a wish…" : "Tap the cat or cake for a surprise"}
           </p>
-          <button className="wish-btn" onClick={triggerWish}>
-            ✨ Make a Wish
-          </button>
         </div>
       )}
 
