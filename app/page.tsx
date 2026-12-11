@@ -281,6 +281,7 @@ export default function Home() {
   const audio = useRef<HTMLAudioElement>(null);
   const sparkleAudio = useRef<HTMLAudioElement>(null);
   const userMutedRef = useRef(false);
+  const volumeTargetRef = useRef(0.42);
 
   useEffect(() => {
     const preventZoomKeys = (event: KeyboardEvent) => {
@@ -346,7 +347,21 @@ export default function Home() {
   useEffect(() => {
     const player = audio.current;
     if (!player) return;
-    player.volume = 0.42;
+    volumeTargetRef.current = scene === "surprise" ? 0.16 : 0.42;
+    let frame = 0;
+    const fade = () => {
+      const target = volumeTargetRef.current;
+      player.volume += (target - player.volume) * 0.045;
+      if (Math.abs(target - player.volume) > 0.004) frame = requestAnimationFrame(fade);
+      else player.volume = target;
+    };
+    frame = requestAnimationFrame(fade);
+    return () => cancelAnimationFrame(frame);
+  }, [scene]);
+
+  useEffect(() => {
+    const player = audio.current;
+    if (!player) return;
 
     let disposed = false;
     const cleanupListeners = () => {
