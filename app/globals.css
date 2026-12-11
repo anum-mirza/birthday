@@ -896,6 +896,13 @@ button {
 /* ==========================================================================
    Notes & Memories Screen (Centered Single-Viewport Stage)
    ========================================================================== */
+.surprise-screen {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  height: 100svh;
+  overflow: hidden;
+}
 .memories-screen {
   position: relative;
   z-index: 3;
