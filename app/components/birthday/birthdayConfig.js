@@ -5,6 +5,7 @@ export const BIRTHDAY_CONFIG = {
   romanticTitle: "Every wish I have is for you.",
   romanticMessage:
     "Thank you for bringing so much warmth, laughter, and magic into my life. Here is to another unforgettable year together.",
+  giftMessage: "Your real gift is one more year of making beautiful memories together. I love you! ♥",
 
   // Color theme (Blush pink, cream, warm gold)
   colors: {
@@ -38,7 +39,9 @@ export const BIRTHDAY_CONFIG = {
 
   // Optional audio paths (place your own MP3s in public/audio/)
   audio: {
-    celebrate: "/audio/pop.mp3",
-    wish: "/audio/wish.mp3",
+    entrance: "/music/oiia-oiia-sound.mp3",
+    wiggle: "/music/happy-happy-happy-cat-meme.mp3",
+    wish: "/music/wiwiwi-wawawa-cat-meme-full.mp3",
+    gift: "/music/happy-happy-happy-cat-meme.mp3",
   },
 };

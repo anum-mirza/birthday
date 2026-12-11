@@ -9,32 +9,46 @@ import { Leva, useControls } from "leva";
 import { BIRTHDAY_CONFIG } from "./birthdayConfig";
 import "./BirthdayScene.css";
 
-function createNamePlaqueTexture(name, colors) {
+function createCakeTopperTexture(name, colors) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
-  canvas.height = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext("2d");
 
-  ctx.fillStyle = colors.cream;
-  ctx.beginPath();
-  ctx.arc(256, 256, 244, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.clearRect(0, 0, 512, 256);
 
-  ctx.strokeStyle = colors.warmGold;
-  ctx.lineWidth = 10;
-  ctx.setLineDash([14, 10]);
+  // Soft cream & gold-bordered rounded banner
+  const x = 24;
+  const y = 24;
+  const w = 464;
+  const h = 208;
+  const r = 48;
   ctx.beginPath();
-  ctx.arc(256, 256, 218, 0, Math.PI * 2);
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+
+  ctx.fillStyle = "rgba(255, 248, 240, 0.96)";
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = colors.warmGold;
   ctx.stroke();
 
-  ctx.fillStyle = colors.warmGold;
-  ctx.font = "600 34px Georgia, serif";
+  ctx.fillStyle = "#977D71";
+  ctx.font = "italic 34px Georgia, serif";
   ctx.textAlign = "center";
-  ctx.fillText("Happy Birthday", 256, 210);
+  ctx.fillText("Happy Birthday", 256, 98);
 
   ctx.fillStyle = "#B84A62";
-  ctx.font = "bold 54px Georgia, serif";
-  ctx.fillText(name, 256, 285);
+  ctx.font = "bold 66px Georgia, serif";
+  ctx.fillText(name.trim(), 256, 174);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -111,22 +125,52 @@ function decorateUploadedCake(objRoot, config) {
     flames.push(flame);
   }
 
+  // Upright Personalized Cake Topper with her name
+  const topperGroup = new THREE.Group();
+  const pickGeo = new THREE.CylinderGeometry(radius * 0.015, radius * 0.015, radius * 0.45, 8);
+  [-radius * 0.22, radius * 0.22].forEach((px) => {
+    const pick = new THREE.Mesh(pickGeo, goldMat);
+    pick.position.set(px, candleBaseY + radius * 0.16, -radius * 0.12);
+    topperGroup.add(pick);
+  });
+
+  const topperSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 1.15, radius * 0.58),
+    new THREE.MeshBasicMaterial({
+      map: createCakeTopperTexture(config.name, config.colors),
+      transparent: true,
+      side: THREE.DoubleSide,
+    })
+  );
+  topperSign.position.set(0, candleBaseY + radius * 0.52, -radius * 0.12);
+  topperSign.rotation.x = -0.1;
+  topperGroup.add(topperSign);
+  cakeWrapper.add(topperGroup);
+
   return { cakeWrapper, flames };
 }
 
 export default function BirthdayScene() {
   const mountRef = useRef(null);
+  const micRef = useRef({ stream: null, context: null, analyser: null, source: null, frame: 0 });
   const stateRef = useRef({
     phase: "entering", // entering | idle | celebrating | wish
     elapsed: 0,
     celebrateTimer: 0,
     wishProgress: 0,
+    candlesBlown: false,
+    petBounce: 0,
     pointer: { x: 0, y: 0 },
     reducedMotion: false,
   });
 
   const [uiPhase, setUiPhase] = useState("entering");
   const [hasCelebrated, setHasCelebrated] = useState(false);
+  const [candlesBlown, setCandlesBlown] = useState(false);
+  const [micStatus, setMicStatus] = useState("idle");
+  const [giftOpened, setGiftOpened] = useState(false);
+  const [giftPranked, setGiftPranked] = useState(false);
+  const giftActionRef = useRef(null);
 
   const tuning = useControls("3D Positioning", {
     cakeX: { value: BIRTHDAY_CONFIG.cakeAttachment.offset.x, min: -1, max: 1, step: 0.01 },
@@ -155,8 +199,13 @@ export default function BirthdayScene() {
     stateRef.current.elapsed = 0;
     stateRef.current.celebrateTimer = 0;
     stateRef.current.wishProgress = 0;
+    stateRef.current.candlesBlown = false;
     setUiPhase(stateRef.current.phase);
     setHasCelebrated(false);
+    setCandlesBlown(false);
+    setGiftOpened(false);
+    setGiftPranked(false);
+    setMicStatus("idle");
   }, []);
 
   useEffect(() => {
@@ -246,6 +295,14 @@ export default function BirthdayScene() {
     let clipDuration = 0;
     let cakeAssembly = null;
     let candleFlames = [];
+    let giftGroup = null;
+    let giftLid = null;
+    let giftMessageSprite = null;
+    let heartMesh = null;
+    let heartParticles = [];
+    let wishCuePlayed = false;
+    let wiggleCuePlayed = false;
+    let blownOutSfxPlayed = false;
 
     const objLoader = new OBJLoader();
     const setupCatModel = (catModel) => {
@@ -317,6 +374,106 @@ export default function BirthdayScene() {
       scene.add(cakeAssembly);
     });
 
+    // A little stage-side present; the lid animates on click.
+    giftGroup = new THREE.Group();
+    giftGroup.position.set(1.02, 0.03, 0.38);
+    const giftMat = new THREE.MeshStandardMaterial({ color: BIRTHDAY_CONFIG.colors.blushPink, roughness: 0.34 });
+    const ribbonMat = new THREE.MeshStandardMaterial({ color: BIRTHDAY_CONFIG.colors.warmGold, metalness: 0.45, roughness: 0.3 });
+    const giftBase = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 0.34), giftMat);
+    giftBase.position.y = 0.18;
+    giftBase.castShadow = true;
+    giftGroup.add(giftBase);
+    const giftRibbonV = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.33, 0.345), ribbonMat);
+    giftRibbonV.position.y = 0.18;
+    giftGroup.add(giftRibbonV);
+    const giftRibbonH = new THREE.Mesh(new THREE.BoxGeometry(0.385, 0.33, 0.065), ribbonMat);
+    giftRibbonH.position.y = 0.18;
+    giftGroup.add(giftRibbonH);
+    giftLid = new THREE.Group();
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.38), giftMat);
+    lidMesh.position.y = 0.39;
+    lidMesh.castShadow = true;
+    giftLid.add(lidMesh);
+    const lidRibbon = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.385), ribbonMat);
+    lidRibbon.position.y = 0.39;
+    giftLid.add(lidRibbon);
+    giftLid.position.set(0, 0, 0.18);
+    giftGroup.add(giftLid);
+    scene.add(giftGroup);
+
+    const messageCanvas = document.createElement("canvas");
+    messageCanvas.width = 512;
+    messageCanvas.height = 256;
+    const messageCtx = messageCanvas.getContext("2d");
+    messageCtx.fillStyle = "#fff8f0";
+    messageCtx.fillRect(0, 0, 512, 256);
+    messageCtx.fillStyle = "#b84a62";
+    messageCtx.textAlign = "center";
+    messageCtx.font = "bold 36px Georgia";
+    messageCtx.fillText("A tiny surprise!", 256, 102);
+    messageCtx.font = "28px Georgia";
+    messageCtx.fillText("Your real gift is a date with me ♥", 256, 158);
+    const messageTexture = new THREE.CanvasTexture(messageCanvas);
+    messageTexture.colorSpace = THREE.SRGBColorSpace;
+    giftMessageSprite = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.37), new THREE.MeshBasicMaterial({ map: messageTexture, transparent: true, side: THREE.DoubleSide }));
+    giftMessageSprite.position.set(0, 0.18, 0.02);
+    giftMessageSprite.visible = false;
+    giftGroup.add(giftMessageSprite);
+
+    const heartShape = new THREE.Shape();
+    heartShape.moveTo(0, 0.12);
+    heartShape.bezierCurveTo(0, 0.25, -0.22, 0.24, -0.22, 0.08);
+    heartShape.bezierCurveTo(-0.22, -0.04, -0.08, -0.12, 0, -0.2);
+    heartShape.bezierCurveTo(0.08, -0.12, 0.22, -0.04, 0.22, 0.08);
+    heartShape.bezierCurveTo(0.22, 0.24, 0, 0.25, 0, 0.12);
+    const heartGeometry = new THREE.ExtrudeGeometry(heartShape, { depth: 0.045, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.018, bevelThickness: 0.018 });
+    const heartMaterials = [new THREE.MeshStandardMaterial({ color: 0xf2a8bb, roughness: 0.3, metalness: 0.12 }), new THREE.MeshStandardMaterial({ color: 0xe6b86a, metalness: 0.72, roughness: 0.24 })];
+    heartMesh = new THREE.InstancedMesh(heartGeometry, heartMaterials, 48);
+    heartMesh.visible = false;
+    scene.add(heartMesh);
+    heartParticles = Array.from({ length: 48 }, () => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3(), rot: new THREE.Euler(), spin: 0, life: 0 }));
+
+    function burstHearts(origin, count = 40) {
+      heartMesh.visible = true;
+      heartParticles.forEach((p, i) => {
+        p.pos.copy(origin);
+        p.vel.set((Math.random() - 0.5) * 2.2, 1.1 + Math.random() * 2.1, (Math.random() - 0.5) * 1.5);
+        p.rot.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        p.spin = (Math.random() - 0.5) * 3;
+        p.life = i < count ? 2.2 + Math.random() * 1.5 : 0;
+        heartMesh.setColorAt(i, new THREE.Color(i % 3 === 0 ? 0xe6b86a : 0xf2a8bb));
+      });
+    }
+
+    const openGift = (prank = false) => {
+      if (giftOpened) return;
+      setGiftOpened(true);
+      setGiftPranked(prank);
+      stateRef.current.giftProgress = 0.01;
+      giftMessageSprite.visible = true;
+      giftMessageSprite.material.map = messageTexture;
+      messageCtx.clearRect(0, 0, 512, 256);
+      messageCtx.fillStyle = "#fff8f0";
+      messageCtx.fillRect(0, 0, 512, 256);
+      messageCtx.textAlign = "center";
+      if (prank) {
+        messageCtx.fillStyle = "#8c3048";
+        messageCtx.font = "bold 50px Georgia";
+        messageCtx.fillText("PSYCH! 😹", 256, 104);
+        messageCtx.font = "28px Georgia";
+        messageCtx.fillText("Your real present is a date with me ♥", 256, 162);
+        playSound(BIRTHDAY_CONFIG.audio.gift);
+      } else {
+        messageCtx.fillStyle = "#b84a62";
+        messageCtx.font = "bold 40px Georgia";
+        messageCtx.fillText("A little promise ♥", 256, 104);
+        messageCtx.font = "28px Georgia";
+        messageCtx.fillText("One lovely date, planned just for you", 256, 162);
+      }
+      messageTexture.needsUpdate = true;
+      burstHearts(giftGroup.position.clone().add(new THREE.Vector3(0, 0.55, 0.2)), 26);
+    };
+
     // 5. Confetti Particles
     const PARTICLE_COUNT = 80;
     const confettiGeo = new THREE.PlaneGeometry(0.06, 0.06);
@@ -337,6 +494,26 @@ export default function BirthdayScene() {
         rot: new THREE.Euler(),
       };
     });
+
+    // 5b. Floating Golden Fireflies / Night Sparkles
+    const FIREFLY_COUNT = 42;
+    const fireflyGeo = new THREE.SphereGeometry(0.018, 8, 6);
+    const fireflyMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf9a,
+      transparent: true,
+      opacity: 0.45,
+    });
+    const fireflyMesh = new THREE.InstancedMesh(fireflyGeo, fireflyMat, FIREFLY_COUNT);
+    scene.add(fireflyMesh);
+
+    const fireflies = Array.from({ length: FIREFLY_COUNT }, (_, i) => ({
+      angle: (i / FIREFLY_COUNT) * Math.PI * 2 + Math.random() * 0.5,
+      radius: 0.8 + Math.random() * 1.6,
+      baseY: 0.25 + Math.random() * 1.9,
+      speed: 0.35 + Math.random() * 0.5,
+      phase: Math.random() * Math.PI * 2,
+      scale: 0.5 + Math.random() * 0.9,
+    }));
 
     function burstConfetti(origin) {
       confettiMesh.visible = true;
@@ -365,21 +542,47 @@ export default function BirthdayScene() {
 
     const onPointerDown = (e) => {
       updatePointer(e.clientX, e.clientY);
-      if (stateRef.current.phase === "wish" || stateRef.current.phase === "celebrating") return;
+      if (stateRef.current.phase === "celebrating") return;
 
       ndc.set(stateRef.current.pointer.x, stateRef.current.pointer.y);
       raycaster.setFromCamera(ndc, camera);
 
-      const targets = cakeAssembly ? [cakeAssembly, catContainer] : [catContainer];
+      const targets = [...(cakeAssembly ? [cakeAssembly] : []), catContainer, ...(giftGroup ? [giftGroup] : [])];
       const hits = raycaster.intersectObjects(targets, true);
-      if (hits.length > 0) {
-        stateRef.current.phase = "celebrating";
-        stateRef.current.celebrateTimer = 0;
-        setUiPhase("celebrating");
-        setHasCelebrated(true);
-        burstConfetti(cakeAssembly ? cakeAssembly.position : new THREE.Vector3(0, 0.9, 0.3));
-        playSound(BIRTHDAY_CONFIG.audio.celebrate);
+      if (hits.length === 0) return;
+
+      if (giftGroup && raycaster.intersectObject(giftGroup, true).length > 0) {
+        if (giftActionRef.current) giftActionRef.current();
+        else openGift(true);
+        return;
       }
+
+      if (stateRef.current.phase === "wish") {
+        const hitCake = cakeAssembly && raycaster.intersectObject(cakeAssembly, true).length > 0;
+        if (hitCake && !stateRef.current.candlesBlown) {
+          stateRef.current.candlesBlown = true;
+          setCandlesBlown(true);
+          burstConfetti(cakeAssembly.position);
+          burstHearts(cakeAssembly.position.clone(), 44);
+          playSound(BIRTHDAY_CONFIG.audio.wiggle);
+          blownOutSfxPlayed = true;
+          return;
+        }
+        // Tapping the cat (or tapping again after blowing candles) gives an excited hop + confetti!
+        stateRef.current.petBounce = 1.0;
+        burstConfetti(cakeAssembly ? cakeAssembly.position : new THREE.Vector3(0, 0.9, 0.3));
+        burstHearts(cakeAssembly ? cakeAssembly.position.clone() : new THREE.Vector3(0, 0.9, 0.3));
+        if (!wiggleCuePlayed) { playSound(BIRTHDAY_CONFIG.audio.wiggle); wiggleCuePlayed = true; }
+        return;
+      }
+
+      stateRef.current.phase = "celebrating";
+      stateRef.current.celebrateTimer = 0;
+      setUiPhase("celebrating");
+      setHasCelebrated(true);
+      burstConfetti(cakeAssembly ? cakeAssembly.position : new THREE.Vector3(0, 0.9, 0.3));
+      burstHearts(cakeAssembly ? cakeAssembly.position.clone() : new THREE.Vector3(0, 0.9, 0.3));
+      if (!wiggleCuePlayed) { playSound(BIRTHDAY_CONFIG.audio.wiggle); wiggleCuePlayed = true; }
     };
 
     renderer.domElement.addEventListener("pointermove", onPointerMove);
@@ -409,6 +612,19 @@ export default function BirthdayScene() {
     const rightPos = new THREE.Vector3();
     const handMidpoint = new THREE.Vector3();
     let frameId;
+    const startEntranceCue = window.setTimeout(() => playSound(BIRTHDAY_CONFIG.audio.entrance), 120);
+    const blowCandles = () => {
+      const s = stateRef.current;
+      if (s.phase !== "wish" || s.candlesBlown) return;
+      s.candlesBlown = true;
+      setCandlesBlown(true);
+      burstConfetti(cakeAssembly ? cakeAssembly.position : new THREE.Vector3(0, 1, 0));
+      burstHearts(cakeAssembly ? cakeAssembly.position.clone() : new THREE.Vector3(0, 1, 0), 48);
+      playSound(BIRTHDAY_CONFIG.audio.wiggle);
+      blownOutSfxPlayed = true;
+      setMicStatus("blown");
+    };
+    stateRef.current.blowCandles = blowCandles;
 
     const animate = () => {
       frameId = requestAnimationFrame(animate);
@@ -471,7 +687,7 @@ export default function BirthdayScene() {
         if (s.celebrateTimer >= BIRTHDAY_CONFIG.timing.celebrateDuration) {
           s.phase = "wish";
           setUiPhase("wish");
-          playSound(BIRTHDAY_CONFIG.audio.wish);
+          if (!wishCuePlayed) { playSound(BIRTHDAY_CONFIG.audio.wish); wishCuePlayed = true; }
         }
       } else if (s.phase === "wish") {
         s.wishProgress = Math.min(s.wishProgress + dt * 0.65, 1);
@@ -479,6 +695,17 @@ export default function BirthdayScene() {
         ambientLight.intensity = THREE.MathUtils.lerp(0.9, 0.35, s.wishProgress);
         keyLight.intensity = THREE.MathUtils.lerp(1.15, 0.25, s.wishProgress);
         warmCandleLight.intensity = THREE.MathUtils.lerp(0.6, 2.5, s.wishProgress);
+
+        if (!s.reducedMotion) {
+          if (s.petBounce > 0) {
+            s.petBounce = Math.max(0, s.petBounce - dt * 1.4);
+            catY = Math.abs(Math.sin(s.petBounce * Math.PI * 3)) * 0.14 * s.petBounce;
+            catRotZ = Math.sin(s.petBounce * Math.PI * 3) * 0.06 * s.petBounce;
+            catRotY = Math.sin(s.petBounce * Math.PI * 2) * 0.14 * s.petBounce;
+          } else {
+            catY = Math.abs(Math.sin(s.elapsed * 3.0)) * 0.018;
+          }
+        }
 
         torsoPitch = 0.12;
         headRoll = 0.22;
@@ -570,16 +797,51 @@ export default function BirthdayScene() {
         cakeAssembly.rotation.z = torsoRoll * 0.6 + cakeSwayZ;
       }
 
-      // Candle flicker & blow-out
+      if (giftLid) {
+        const target = s.giftProgress > 0 ? Math.min(s.giftProgress + dt * 1.8, 1) : 0;
+        s.giftProgress = target;
+        giftLid.rotation.x = THREE.MathUtils.lerp(giftLid.rotation.x, -target * 1.25, 0.12);
+        if (giftMessageSprite) {
+          giftMessageSprite.position.y = 0.18 + (giftOpened ? Math.sin(s.elapsed * 2) * 0.025 : 0);
+          giftMessageSprite.lookAt(camera.position);
+        }
+      }
+
+      // Candle flames visibly react to microphone air bursts before going out.
+      if (micRef.current.analyser && s.phase === "wish" && !s.candlesBlown) {
+        const samples = new Uint8Array(micRef.current.analyser.fftSize);
+        micRef.current.analyser.getByteTimeDomainData(samples);
+        let energy = 0;
+        for (let i = 0; i < samples.length; i += 2) energy += Math.abs(samples[i] - 128);
+        const air = Math.min(energy / (samples.length * 7), 1);
+        if (air > 0.035) candleFlames.forEach((flame, i) => { flame.rotation.z = Math.sin(s.elapsed * 35 + i) * air * 0.45; flame.scale.x = 0.75 + air * 0.8; });
+        if (air > 0.19) blowCandles();
+      }
+
+      // Candle flicker & blow-out when tapped in wish phase
       candleFlames.forEach((flame, idx) => {
-        if (s.phase === "wish") {
-          flame.scale.lerp(new THREE.Vector3(0.01, 0.01, 0.01), 0.08);
+        if (s.phase === "wish" && s.candlesBlown) {
+          flame.scale.lerp(new THREE.Vector3(0.01, 0.01, 0.01), 0.12);
         } else {
-          const boost = s.phase === "celebrating" ? 1.4 : 1.0;
+          const boost = s.phase === "celebrating" || s.phase === "wish" ? 1.35 : 1.0;
           const flicker = 0.92 + Math.sin(s.elapsed * 18 + idx * 2) * 0.12;
           flame.scale.set(0.75 * boost, 1.65 * flicker * boost, 0.75 * boost);
         }
       });
+
+      // Update floating golden fireflies
+      fireflyMat.opacity = s.phase === "wish" ? 0.85 : 0.35;
+      fireflies.forEach((f, i) => {
+        const a = f.angle + s.elapsed * 0.12 * f.speed;
+        const y = f.baseY + Math.sin(s.elapsed * f.speed + f.phase) * 0.22;
+        const pulse = f.scale * (0.75 + 0.35 * Math.sin(s.elapsed * 3.2 + f.phase));
+        dummy.position.set(Math.cos(a) * f.radius, y, Math.sin(a) * f.radius);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(pulse);
+        dummy.updateMatrix();
+        fireflyMesh.setMatrixAt(i, dummy.matrix);
+      });
+      fireflyMesh.instanceMatrix.needsUpdate = true;
 
       // Confetti update
       if (confettiMesh.visible) {
@@ -596,6 +858,25 @@ export default function BirthdayScene() {
         confettiMesh.instanceMatrix.needsUpdate = true;
       }
 
+      if (heartMesh.visible) {
+        heartParticles.forEach((p, i) => {
+          if (p.life <= 0) { dummy.position.set(0, -100, 0); dummy.scale.setScalar(0); }
+          else {
+            p.life -= dt;
+            p.vel.y -= 0.12 * dt;
+            p.pos.addScaledVector(p.vel, dt);
+            p.rot.z += p.spin * dt;
+            dummy.position.copy(p.pos);
+            dummy.rotation.copy(p.rot);
+            dummy.scale.setScalar(Math.min(1, p.life * 1.2) * 0.48);
+          }
+          dummy.updateMatrix();
+          heartMesh.setMatrixAt(i, dummy.matrix);
+        });
+        heartMesh.instanceMatrix.needsUpdate = true;
+        if (heartParticles.every((p) => p.life <= 0)) heartMesh.visible = false;
+      }
+
       renderer.render(scene, camera);
     };
 
@@ -607,12 +888,48 @@ export default function BirthdayScene() {
       window.removeEventListener("resize", onResize);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      window.clearTimeout(startEntranceCue);
+      stateRef.current.blowCandles = null;
+      if (micRef.current.frame) cancelAnimationFrame(micRef.current.frame);
+      micRef.current.stream?.getTracks().forEach((track) => track.stop());
+      micRef.current.context?.close().catch(() => {});
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
     };
   }, [playSound]);
+
+  const enableMicrophone = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const context = new AudioContext();
+      await context.resume();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      micRef.current = { ...micRef.current, stream, context, analyser, source };
+      setMicStatus("listening");
+    } catch {
+      setMicStatus("denied");
+    }
+  }, []);
+
+  const tapToBlow = useCallback(() => stateRef.current.blowCandles?.(), []);
+  useEffect(() => {
+    giftActionRef.current = () => {
+      if (giftOpened) {
+        setGiftOpened(false);
+        setGiftPranked(false);
+      } else {
+        setGiftOpened(true);
+        setGiftPranked(true);
+        playSound(BIRTHDAY_CONFIG.audio.gift);
+        stateRef.current.giftProgress = 0.01;
+      }
+    };
+  }, [giftOpened, playSound]);
 
   return (
     <div className={`birthday-wrapper ${uiPhase === "wish" ? "is-romantic" : ""}`}>
@@ -636,8 +953,35 @@ export default function BirthdayScene() {
         </div>
       )}
 
+      {uiPhase === "wish" && !candlesBlown && (
+        <div className="wish-actions">
+          <button className="wish-btn" onClick={enableMicrophone} disabled={micStatus === "listening"}>
+            {micStatus === "listening" ? "Mic on · blow now" : micStatus === "denied" ? "Mic unavailable · tap candles" : "Blow into mic"}
+          </button>
+          <button className="replay-btn" onClick={tapToBlow}>Tap to blow candles</button>
+        </div>
+      )}
+
+      {uiPhase === "wish" && !giftOpened && (
+        <button className="gift-hint" onClick={() => giftActionRef.current?.()}>Open your tiny gift 🎁</button>
+      )}
+
+      {giftOpened && (
+        <div className="gift-reveal" role="dialog" aria-modal="true">
+          <div className="gift-reveal-card">
+            <button className="gift-reveal-close" onClick={() => setGiftOpened(false)} aria-label="Close gift">×</button>
+            {giftPranked ? <><p className="romantic-kicker">a tiny birthday prank 😹</p><h2>PSYCH!</h2><p>Your real present is a date planned just for you. I love you ♥</p></> : <><p className="romantic-kicker">a little promise ♥</p><h2>Your surprise</h2><p>{BIRTHDAY_CONFIG.giftMessage}</p></>}
+          </div>
+        </div>
+      )}
+
       {uiPhase === "wish" && (
         <div className="romantic-card" role="status">
+          <p className="romantic-kicker">
+            {candlesBlown
+              ? "your wish is made ♥ · tap the cat for more confetti"
+              : "tap the cake to blow out the candles ✦"}
+          </p>
           <h2>{BIRTHDAY_CONFIG.romanticTitle}</h2>
           <p>{BIRTHDAY_CONFIG.romanticMessage}</p>
         </div>
